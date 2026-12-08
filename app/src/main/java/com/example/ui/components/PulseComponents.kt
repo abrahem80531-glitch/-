@@ -28,11 +28,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -45,10 +47,12 @@ import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Sms
 import androidx.compose.material.icons.rounded.Stop
@@ -338,8 +342,13 @@ fun LiveExecutionBar(
 fun TacticalActionCard(
     entry: AgentEntry,
     strings: UiStrings,
+    language: AppLanguage,
     onRunAllSteps: () -> Unit,
     onRunSingleStep: (String) -> Unit,
+    onCopyReply: (String) -> Unit,
+    onShareReply: (String) -> Unit,
+    onSpeakReply: (String) -> Unit,
+    onSaveAsRoutine: (AgentEntry) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val accent = LocalPulseAccent.current
@@ -418,6 +427,43 @@ fun TacticalActionCard(
                 )
             }
 
+            if (!entry.isError && entry.replyText.isNotBlank()) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CardUtilityButton(
+                        icon = Icons.Rounded.ContentCopy,
+                        label = if (language == AppLanguage.AR) "نسخ" else "Copy",
+                        onClick = { onCopyReply(entry.replyText) },
+                        testTag = "card_copy_button",
+                        modifier = Modifier.weight(1f)
+                    )
+                    CardUtilityButton(
+                        icon = Icons.Rounded.Share,
+                        label = if (language == AppLanguage.AR) "مشاركة" else "Share",
+                        onClick = { onShareReply(entry.replyText) },
+                        testTag = "card_share_button",
+                        modifier = Modifier.weight(1f)
+                    )
+                    CardUtilityButton(
+                        icon = Icons.Rounded.VolumeUp,
+                        label = if (language == AppLanguage.AR) "نطق" else "Speak",
+                        onClick = { onSpeakReply(entry.replyText) },
+                        testTag = "card_speak_button",
+                        modifier = Modifier.weight(1f)
+                    )
+                    CardUtilityButton(
+                        icon = Icons.Rounded.BookmarkAdd,
+                        label = if (language == AppLanguage.AR) "حفظ" else "Save",
+                        onClick = { onSaveAsRoutine(entry) },
+                        testTag = "card_save_routine_button",
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
             if (entry.steps.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(12.dp))
                 Row(
@@ -475,6 +521,48 @@ fun TacticalActionCard(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun CardUtilityButton(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    testTag: String,
+    modifier: Modifier = Modifier
+) {
+    val accent = LocalPulseAccent.current
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = TacticalSurfaceElevated,
+        border = BorderStroke(1.dp, TacticalBorder),
+        modifier = modifier
+            .testTag(testTag)
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = accent.primary,
+                modifier = Modifier.size(14.dp)
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -577,16 +665,7 @@ fun FloatingPulseOrb(
     var offsetX by remember { mutableFloatStateOf(0f) }
     var offsetY by remember { mutableFloatStateOf(0f) }
 
-    val transition = rememberInfiniteTransition(label = "orb_pulse")
-    val pulseScale by transition.animateFloat(
-        initialValue = 0.88f,
-        targetValue = 1.15f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1400, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulse_scale"
-    )
+    val radiusScale = if (glowEnabled) 0.84f else 0.72f
 
     Box(
         modifier = modifier
@@ -598,13 +677,7 @@ fun FloatingPulseOrb(
                     offsetY += dragAmount.y
                 }
             }
-            .size(64.dp)
-            .shadow(
-                elevation = if (glowEnabled) 18.dp else 4.dp,
-                shape = CircleShape,
-                ambientColor = accent.primary,
-                spotColor = accent.primary
-            )
+            .size(58.dp)
             .clip(CircleShape)
             .background(
                 Brush.radialGradient(
@@ -612,7 +685,7 @@ fun FloatingPulseOrb(
                 )
             )
             .border(
-                width = 1.5.dp,
+                width = if (glowEnabled) 2.dp else 1.5.dp,
                 brush = Brush.linearGradient(listOf(accent.primary, accent.secondary)),
                 shape = CircleShape
             )
@@ -620,16 +693,16 @@ fun FloatingPulseOrb(
             .testTag("floating_pulse_orb"),
         contentAlignment = Alignment.Center
     ) {
-        Canvas(modifier = Modifier.size(56.dp)) {
+        Canvas(modifier = Modifier.size(52.dp)) {
             val center = Offset(size.width / 2f, size.height / 2f)
-            val radius = (size.minDimension / 2f) * if (glowEnabled) pulseScale * 0.8f else 0.72f
+            val radius = (size.minDimension / 2f) * radiusScale
             when (orbStyle) {
                 OrbStyle.PULSE_RING -> {
                     drawCircle(
-                        color = accent.primary.copy(alpha = 0.35f),
+                        color = accent.primary.copy(alpha = 0.55f),
                         radius = radius,
                         center = center,
-                        style = Stroke(width = 3f)
+                        style = Stroke(width = 3.5f)
                     )
                     drawCircle(
                         color = accent.secondary,
@@ -668,6 +741,9 @@ private fun iconForAction(type: ActionType): ImageVector = when (type) {
     ActionType.CALL_CONTACT -> Icons.Rounded.Call
     ActionType.SEND_SMS -> Icons.Rounded.Sms
     ActionType.SEND_EMAIL -> Icons.Rounded.Email
+    ActionType.WHATSAPP_MESSAGE -> Icons.AutoMirrored.Rounded.Chat
+    ActionType.SHARE_TEXT -> Icons.Rounded.Share
+    ActionType.OPEN_CAMERA -> Icons.Rounded.PhotoCamera
     ActionType.CREATE_CALENDAR_EVENT -> Icons.Rounded.Event
     ActionType.SET_ALARM -> Icons.Rounded.Alarm
     ActionType.SET_TIMER -> Icons.Rounded.Timer

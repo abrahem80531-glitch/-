@@ -119,7 +119,6 @@ fun PulseTapApp(viewModel: PulseTapViewModel) {
     val isListening by viewModel.isListening.collectAsStateWithLifecycle()
     val isGeneratingRoutine by viewModel.isGeneratingRoutine.collectAsStateWithLifecycle()
     val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
-    val phoneMirror by viewModel.phoneMirror.collectAsStateWithLifecycle()
 
     PulseTapTheme(
         accentTheme = settings.accentTheme,
@@ -274,12 +273,11 @@ fun PulseTapApp(viewModel: PulseTapViewModel) {
                                         promptInput = promptInput,
                                         attachedBitmap = attachedBitmap,
                                         isListening = isListening,
-                                        phoneMirror = phoneMirror,
-                                        telemetry = telemetry,
                                         onSelectMode = viewModel::setMode,
                                         onPromptChange = viewModel::updatePromptInput,
                                         onSubmitCommand = viewModel::submitCommand,
                                         onAttachImageUri = viewModel::attachImageUri,
+                                        onAttachBitmap = viewModel::attachBitmap,
                                         onClearImage = viewModel::clearAttachedImage,
                                         onStartVoice = viewModel::startVoiceCapture,
                                         onStopVoice = viewModel::stopVoiceCapture,
@@ -295,9 +293,11 @@ fun PulseTapApp(viewModel: PulseTapViewModel) {
                                         onOpenSystemKeyboardSettings = {
                                             viewModel.openSystemPanel("keyboard")
                                         },
-                                        onTogglePhoneMirror = viewModel::togglePhoneMirrorVisibility,
-                                        onToggleExternalLaunch = viewModel::setLaunchExternalApps,
-                                        onSelectPhoneApp = viewModel::selectPhoneMirrorApp
+                                        onAnalyzeClipboard = viewModel::analyzeClipboard,
+                                        onCopyReply = viewModel::copyReply,
+                                        onShareReply = viewModel::shareReply,
+                                        onSpeakReply = viewModel::speakReply,
+                                        onSaveAsRoutine = viewModel::saveEntryAsRoutine
                                     )
                                 }
                                 composable(ROUTE_ROUTINES) {

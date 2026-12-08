@@ -44,6 +44,9 @@ enum class ActionType(val wireName: String) {
     CALL_CONTACT("CALL_CONTACT"),
     SEND_SMS("SEND_SMS"),
     SEND_EMAIL("SEND_EMAIL"),
+    WHATSAPP_MESSAGE("WHATSAPP_MESSAGE"),
+    SHARE_TEXT("SHARE_TEXT"),
+    OPEN_CAMERA("OPEN_CAMERA"),
     CREATE_CALENDAR_EVENT("CREATE_CALENDAR_EVENT"),
     SET_ALARM("SET_ALARM"),
     SET_TIMER("SET_TIMER"),
@@ -156,30 +159,3 @@ sealed interface AgentPhase {
     data class Streaming(val text: String) : AgentPhase
     data class Error(val message: String) : AgentPhase
 }
-
-enum class PhoneAppScreen {
-    HOME,
-    MESSAGES,
-    MAPS,
-    CLOCK,
-    CALENDAR,
-    BROWSER,
-    DIALER,
-    SETTINGS,
-    TORCH_CONTROLS
-}
-
-data class PhoneMirrorState(
-    val isVisible: Boolean = true,
-    val launchExternalApps: Boolean = false,
-    val activeApp: PhoneAppScreen = PhoneAppScreen.HOME,
-    val headerTitle: String = "PulseOS",
-    val targetLabel: String = "",
-    val typedText: String = "",
-    val cursorX: Float = 0.5f,
-    val cursorY: Float = 0.5f,
-    val isTapping: Boolean = false,
-    val statusOverlay: String = "",
-    val alarmTime: String? = null,
-    val timerMinutes: Int? = null
-)

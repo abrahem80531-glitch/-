@@ -3,10 +3,12 @@ package com.example.ai
 import android.graphics.Bitmap
 import android.util.Log
 import com.example.domain.ActionType
+import com.example.domain.AgentEntry
 import com.example.domain.AgentMode
 import com.example.domain.AiEngineMode
 import com.example.domain.AppLanguage
 import com.example.domain.AutomationRoutine
+import com.example.domain.DeviceTelemetry
 import com.example.domain.ExecutionStep
 import com.example.domain.PulseSettings
 import com.google.firebase.Firebase
@@ -128,6 +130,9 @@ class AgentAiRepository {
             - CALL_CONTACT (target: phone number or contact label)
             - SEND_SMS (target: phone number or empty, payload: message text)
             - SEND_EMAIL (target: email or empty, payload: email body)
+            - WHATSAPP_MESSAGE (target: phone digits or empty, payload: WhatsApp message text)
+            - SHARE_TEXT (payload: text to share via Android Share Sheet)
+            - OPEN_CAMERA (opens device camera)
             - CREATE_CALENDAR_EVENT (target: event title, payload: details)
             - SET_ALARM (target: HH:mm, payload: label)
             - SET_TIMER (target: minutes as integer, payload: label)
@@ -139,6 +144,7 @@ class AgentAiRepository {
             - SPEAK_RESPONSE (payload: short text to speak aloud)
             - WAIT_DELAY (target: milliseconds 500-2000)
             - INFO_REPLY (for pure Q&A steps)
+            Use the provided live device telemetry, installed apps list, and recent conversation turns to answer accurately and resolve follow-ups like "send that", "open it", or battery/volume questions.
             Never invent fake completion of external bookings/orders; instead prepare the right app/action steps cleanly.
         """.trimIndent()
     }
@@ -199,15 +205,46 @@ class AgentAiRepository {
         return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback, fallbackName) }
     }
 
+    private fun buildContextEnrichedPrompt(
+        prompt: String,
+        telemetry: DeviceTelemetry,
+        installedApps: List<String>,
+        recentHistory: List<AgentEntry>
+    ): String {
+        val deviceSummary = buildString {
+            append("[Live Device Context] ")
+            append("Battery: ${telemetry.batteryPercent}% (${if (telemetry.isCharging) "Charging" else "Discharging"}), ")
+            append("Network: ${if (telemetry.isNetworkOnline) "Online" else "Offline"}, ")
+            append("Flashlight: ${if (telemetry.flashlightOn) "ON" else "OFF"}, ")
+            append("MediaVol: ${telemetry.mediaVolume}/${telemetry.maxMediaVolume}, ")
+            append("RingVol: ${telemetry.ringVolume}/${telemetry.maxRingVolume}, ")
+            append("AccessibilityBridge: ${if (telemetry.accessibilityBridgeActive) "Active" else "Off"}")
+            if (installedApps.isNotEmpty()) {
+                append("\n[Installed Apps Sample] ${installedApps.joinToString(", ")}")
+            }
+        }
+        val historyBlock = if (recentHistory.isNotEmpty()) {
+            val turns = recentHistory.take(4).reversed().joinToString("\n") { entry ->
+                "- User: ${entry.prompt.take(120)} -> Agent: ${entry.replyText.take(160)}"
+            }
+            "\n[Recent Session Memory]\n$turns"
+        } else ""
+        return "$deviceSummary$historyBlock\n\n[Current Request]\n$prompt"
+    }
+
     suspend fun runAgentCommand(
         prompt: String,
         mode: AgentMode,
         settings: PulseSettings,
+        telemetry: DeviceTelemetry = DeviceTelemetry(),
+        installedApps: List<String> = emptyList(),
+        recentHistory: List<AgentEntry> = emptyList(),
         bitmap: Bitmap? = null,
         onStreamingText: (String) -> Unit
     ): AgentPlanResult {
+        val enrichedPrompt = buildContextEnrichedPrompt(prompt, telemetry, installedApps, recentHistory)
         if (settings.byokEnabled && settings.byokApiKey.isNotBlank()) {
-            return runByokCommand(prompt, mode, settings, onStreamingText)
+            return runByokCommand(enrichedPrompt, prompt, mode, settings, onStreamingText)
         }
 
         val systemText = buildSystemPrompt(settings.language, mode)
@@ -231,7 +268,7 @@ class AgentAiRepository {
             if (preparedBitmap != null) {
                 image(preparedBitmap)
             }
-            text(prompt)
+            text(enrichedPrompt)
         }
 
         val (usedModel, rawJson) = runWithFallback(
@@ -326,7 +363,8 @@ class AgentAiRepository {
     }
 
     private suspend fun runByokCommand(
-        prompt: String,
+        enrichedPrompt: String,
+        rawPrompt: String,
         mode: AgentMode,
         settings: PulseSettings,
         onStreamingText: (String) -> Unit
@@ -344,7 +382,7 @@ class AgentAiRepository {
                 })
                 put(JSONObject().apply {
                     put("role", "user")
-                    put("content", prompt)
+                    put("content", enrichedPrompt)
                 })
             })
             put("response_format", JSONObject().apply { put("type", "json_object") })
@@ -370,7 +408,7 @@ class AgentAiRepository {
                 .getString("content")
 
             val parsed = JSONObject(contentText)
-            val summary = parsed.optString("summary", prompt.take(48))
+            val summary = parsed.optString("summary", rawPrompt.take(48))
             val reply = parsed.optString("reply", summary)
             val stepsArray = parsed.optJSONArray("steps") ?: JSONArray()
             val steps = (0 until stepsArray.length()).mapNotNull { i ->

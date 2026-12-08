@@ -1,6 +1,9 @@
 package com.example.viewmodel
 
 import android.app.Application
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.net.Uri
@@ -26,8 +29,6 @@ import com.example.domain.AutomationRoutine
 import com.example.domain.DeviceTelemetry
 import com.example.domain.ExecutionStep
 import com.example.domain.OrbStyle
-import com.example.domain.PhoneAppScreen
-import com.example.domain.PhoneMirrorState
 import com.example.domain.PulseSettings
 import com.example.domain.StepStatus
 import kotlinx.coroutines.CancellationException
@@ -70,8 +71,12 @@ class PulseTapViewModel(application: Application) : AndroidViewModel(application
     private val _activeExecution = MutableStateFlow<ActiveExecutionState?>(null)
     val activeExecution: StateFlow<ActiveExecutionState?> = _activeExecution.asStateFlow()
 
-    private val _telemetry = MutableStateFlow(deviceExecutor.readTelemetry())
+    private val _telemetry = MutableStateFlow(DeviceTelemetry())
     val telemetry: StateFlow<DeviceTelemetry> = _telemetry.asStateFlow()
+
+    init {
+        refreshTelemetry()
+    }
 
     private val _promptInput = MutableStateFlow("")
     val promptInput: StateFlow<String> = _promptInput.asStateFlow()
@@ -87,9 +92,6 @@ class PulseTapViewModel(application: Application) : AndroidViewModel(application
 
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
-
-    private val _phoneMirror = MutableStateFlow(PhoneMirrorState())
-    val phoneMirror: StateFlow<PhoneMirrorState> = _phoneMirror.asStateFlow()
 
     private var executionJob: Job? = null
     private var isExecutionPaused = false
@@ -127,34 +129,6 @@ class PulseTapViewModel(application: Application) : AndroidViewModel(application
         _toastMessage.value = message
     }
 
-    fun togglePhoneMirrorVisibility() {
-        _phoneMirror.update { it.copy(isVisible = !it.isVisible) }
-    }
-
-    fun setLaunchExternalApps(enabled: Boolean) {
-        _phoneMirror.update { it.copy(launchExternalApps = enabled) }
-    }
-
-    fun selectPhoneMirrorApp(screen: PhoneAppScreen) {
-        _phoneMirror.update {
-            it.copy(
-                activeApp = screen,
-                headerTitle = when (screen) {
-                    PhoneAppScreen.HOME -> "PulseOS"
-                    PhoneAppScreen.MESSAGES -> "Messages"
-                    PhoneAppScreen.MAPS -> "Maps"
-                    PhoneAppScreen.CLOCK -> "Clock"
-                    PhoneAppScreen.CALENDAR -> "Calendar"
-                    PhoneAppScreen.BROWSER -> "Browser"
-                    PhoneAppScreen.DIALER -> "Dialer"
-                    PhoneAppScreen.SETTINGS -> "Settings"
-                    PhoneAppScreen.TORCH_CONTROLS -> "Controls"
-                },
-                statusOverlay = ""
-            )
-        }
-    }
-
     fun attachImageUri(uri: Uri) {
         viewModelScope.launch {
             val bmp = withContext(Dispatchers.IO) {
@@ -179,8 +153,77 @@ class PulseTapViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun attachBitmap(bitmap: Bitmap) {
+        _attachedBitmap.value = bitmap
+        _selectedMode.value = AgentMode.VISION
+    }
+
     fun clearAttachedImage() {
         _attachedBitmap.value = null
+    }
+
+    fun copyReply(text: String) {
+        if (text.isBlank()) return
+        val clipboard = getApplication<Application>().getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        clipboard?.setPrimaryClip(ClipData.newPlainText("PulseTap", text))
+        _toastMessage.value = if (settings.value.language == AppLanguage.AR) "تم نسخ رد الوكيل إلى الحافظة" else "Reply copied to clipboard"
+    }
+
+    fun shareReply(text: String) {
+        if (text.isBlank()) return
+        val ok = deviceExecutor.shareText(
+            text = text,
+            title = if (settings.value.language == AppLanguage.AR) "مشاركة رد الوكيل" else "Share Agent Reply"
+        )
+        if (!ok) {
+            _toastMessage.value = if (settings.value.language == AppLanguage.AR) "لا يوجد تطبيق متاح للمشاركة" else "No app available to share"
+        }
+    }
+
+    fun speakReply(text: String) {
+        if (text.isBlank()) return
+        speechBridge.speak(text, settings.value.language)
+    }
+
+    fun saveEntryAsRoutine(entry: AgentEntry) {
+        val cleanPrompt = entry.prompt.trim()
+        if (cleanPrompt.isBlank()) return
+        val title = entry.summary.ifBlank { cleanPrompt.take(28) }.take(32)
+        viewModelScope.launch {
+            settingsRepo.addCustomRoutine(
+                AutomationRoutine(
+                    titleAr = title,
+                    titleEn = title,
+                    descriptionAr = cleanPrompt.take(70),
+                    descriptionEn = cleanPrompt.take(70),
+                    prompt = cleanPrompt,
+                    category = "Saved"
+                )
+            )
+            _toastMessage.value = if (settings.value.language == AppLanguage.AR) {
+                "تم حفظ المهمة في تبويب الروتين"
+            } else {
+                "Saved command to Routines"
+            }
+        }
+    }
+
+    fun analyzeClipboard() {
+        val clipText = deviceExecutor.readClipboardText()
+        if (clipText.isBlank()) {
+            _toastMessage.value = if (settings.value.language == AppLanguage.AR) {
+                "الحافظة فارغة حالياً — انسخ أي نص أولاً"
+            } else {
+                "Clipboard is empty — copy any text first"
+            }
+            return
+        }
+        val cmd = if (settings.value.language == AppLanguage.AR) {
+            "حلل هذا النص المنسوخ من الحافظة ولخّصه واقترح أفضل إجراء مفيد له:\n$clipText"
+        } else {
+            "Analyze this clipboard text, summarize it, and suggest or prepare the best action:\n$clipText"
+        }
+        submitCommand(cmd)
     }
 
     fun startVoiceCapture() {
@@ -192,7 +235,9 @@ class PulseTapViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun refreshTelemetry() {
-        _telemetry.value = deviceExecutor.readTelemetry()
+        viewModelScope.launch(Dispatchers.IO) {
+            _telemetry.value = deviceExecutor.readTelemetry()
+        }
     }
 
     fun submitCommand(overridePrompt: String? = null) {
@@ -215,10 +260,19 @@ class PulseTapViewModel(application: Application) : AndroidViewModel(application
             _agentPhase.value = AgentPhase.Thinking
             try {
                 val currentSettings = settings.value
+                val (liveTelemetry, installedApps) = withContext(Dispatchers.IO) {
+                    val t = deviceExecutor.readTelemetry()
+                    val apps = deviceExecutor.getInstalledAppNames(25)
+                    t to apps
+                }
+                _telemetry.value = liveTelemetry
                 val result = aiRepo.runAgentCommand(
                     prompt = effectivePrompt,
                     mode = mode,
                     settings = currentSettings,
+                    telemetry = liveTelemetry,
+                    installedApps = installedApps,
+                    recentHistory = _entries.value,
                     bitmap = image,
                     onStreamingText = { partial ->
                         _agentPhase.value = AgentPhase.Streaming(partial)
@@ -294,23 +348,22 @@ class PulseTapViewModel(application: Application) : AndroidViewModel(application
                     isCompleted = false
                 )
                 updateStepStatus(entryId, step.id, StepStatus.RUNNING, "")
-                delay(220L)
+                delay(80L)
 
                 while (isExecutionPaused) {
                     updateStepStatus(entryId, step.id, StepStatus.PAUSED, "Paused")
                     _activeExecution.update { it?.copy(isPaused = true) }
-                    delay(180L)
+                    delay(150L)
                 }
 
-                val outcome = runStepWithMirror(step, forceExternal = false)
+                val outcome = deviceExecutor.executeStep(step)
                 val finalStatus = if (outcome.success) StepStatus.DONE else StepStatus.FAILED
                 updateStepStatus(entryId, step.id, finalStatus, outcome.logMessage)
                 outcome.spokenText?.let { speechBridge.speak(it, settings.value.language) }
                 refreshTelemetry()
-                delay(300L)
+                delay(180L)
             }
 
-            _phoneMirror.update { it.copy(isTapping = false, statusOverlay = "") }
             _activeExecution.value = ActiveExecutionState(
                 entryId = entryId,
                 taskTitle = entry.summary,
@@ -320,7 +373,7 @@ class PulseTapViewModel(application: Application) : AndroidViewModel(application
                 isPaused = false,
                 isCompleted = true
             )
-            delay(1800L)
+            delay(1400L)
             _activeExecution.value = null
         }
     }
@@ -330,7 +383,7 @@ class PulseTapViewModel(application: Application) : AndroidViewModel(application
         val step = entry.steps.firstOrNull { it.id == stepId } ?: return
         viewModelScope.launch {
             updateStepStatus(entryId, stepId, StepStatus.RUNNING, "")
-            val outcome = runStepWithMirror(step, forceExternal = true)
+            val outcome = deviceExecutor.executeStep(step)
             updateStepStatus(
                 entryId,
                 stepId,
@@ -339,88 +392,6 @@ class PulseTapViewModel(application: Application) : AndroidViewModel(application
             )
             outcome.spokenText?.let { speechBridge.speak(it, settings.value.language) }
             refreshTelemetry()
-            delay(250L)
-            _phoneMirror.update { it.copy(isTapping = false, statusOverlay = "") }
-        }
-    }
-
-    private suspend fun runStepWithMirror(
-        step: ExecutionStep,
-        forceExternal: Boolean
-    ): com.example.device.ExecutionOutcome {
-        val (targetScreen, cx, cy) = when (step.actionType) {
-            ActionType.SEND_SMS, ActionType.SEND_EMAIL -> Triple(PhoneAppScreen.MESSAGES, 0.18f, 0.34f)
-            ActionType.NAVIGATE_MAPS -> Triple(PhoneAppScreen.MAPS, 0.39f, 0.34f)
-            ActionType.SET_ALARM, ActionType.SET_TIMER -> Triple(PhoneAppScreen.CLOCK, 0.61f, 0.34f)
-            ActionType.CREATE_CALENDAR_EVENT -> Triple(PhoneAppScreen.CALENDAR, 0.82f, 0.34f)
-            ActionType.WEB_SEARCH, ActionType.OPEN_URL -> Triple(PhoneAppScreen.BROWSER, 0.18f, 0.66f)
-            ActionType.CALL_CONTACT -> Triple(PhoneAppScreen.DIALER, 0.39f, 0.66f)
-            ActionType.TOGGLE_FLASHLIGHT -> Triple(PhoneAppScreen.TORCH_CONTROLS, 0.61f, 0.66f)
-            ActionType.SET_VOLUME, ActionType.OPEN_SETTINGS -> Triple(PhoneAppScreen.SETTINGS, 0.82f, 0.66f)
-            ActionType.OPEN_APP -> {
-                val lower = step.target.lowercase()
-                when {
-                    "map" in lower || "خرائط" in lower -> Triple(PhoneAppScreen.MAPS, 0.39f, 0.34f)
-                    "whatsapp" in lower || "sms" in lower || "رسائل" in lower || "واتساب" in lower -> Triple(PhoneAppScreen.MESSAGES, 0.18f, 0.34f)
-                    "clock" in lower || "ساعة" in lower -> Triple(PhoneAppScreen.CLOCK, 0.61f, 0.34f)
-                    "calendar" in lower || "تقويم" in lower -> Triple(PhoneAppScreen.CALENDAR, 0.82f, 0.34f)
-                    else -> Triple(PhoneAppScreen.BROWSER, 0.18f, 0.66f)
-                }
-            }
-            else -> Triple(_phoneMirror.value.activeApp, 0.5f, 0.5f)
-        }
-
-        // Step 1: Move cursor & animate tap
-        _phoneMirror.update {
-            it.copy(
-                cursorX = cx,
-                cursorY = cy,
-                isTapping = true,
-                statusOverlay = step.title
-            )
-        }
-        delay(320L)
-
-        // Step 2: Transition simulated screen & show live text
-        val digits = "${step.target} ${step.payload}".split(":", " ")
-            .mapNotNull { it.filter(Char::isDigit).toIntOrNull() }
-        val alarmStr = if (step.actionType == ActionType.SET_ALARM) {
-            "%02d:%02d".format(digits.getOrNull(0)?.coerceIn(0, 23) ?: 7, digits.getOrNull(1)?.coerceIn(0, 59) ?: 30)
-        } else null
-        val timerMin = if (step.actionType == ActionType.SET_TIMER) {
-            digits.firstOrNull()?.coerceIn(1, 720) ?: 10
-        } else null
-
-        _phoneMirror.update {
-            it.copy(
-                activeApp = targetScreen,
-                headerTitle = step.target.ifBlank { targetScreen.name.lowercase().replaceFirstChar(Char::uppercase) },
-                targetLabel = step.target,
-                typedText = step.payload.ifBlank { step.target },
-                isTapping = false,
-                alarmTime = alarmStr ?: it.alarmTime,
-                timerMinutes = timerMin ?: it.timerMinutes
-            )
-        }
-        delay(220L)
-
-        // Step 3: Execute hardware actions always; external Intents when enabled or forced
-        val isHardwareOrInternal = step.actionType in setOf(
-            ActionType.TOGGLE_FLASHLIGHT,
-            ActionType.SET_VOLUME,
-            ActionType.COPY_CLIPBOARD,
-            ActionType.SPEAK_RESPONSE,
-            ActionType.WAIT_DELAY,
-            ActionType.INFO_REPLY
-        )
-
-        return if (isHardwareOrInternal || forceExternal || _phoneMirror.value.launchExternalApps) {
-            deviceExecutor.executeStep(step)
-        } else {
-            com.example.device.ExecutionOutcome(
-                success = true,
-                logMessage = "Simulated in Phone View • ${step.actionType.wireName}"
-            )
         }
     }
 

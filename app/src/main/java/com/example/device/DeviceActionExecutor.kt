@@ -16,6 +16,7 @@ import android.os.BatteryManager
 import android.os.Build
 import android.provider.AlarmClock
 import android.provider.CalendarContract
+import android.provider.MediaStore
 import android.provider.Settings
 import android.util.Log
 import com.example.domain.ActionType
@@ -145,6 +146,40 @@ class DeviceActionExecutor(private val context: Context) {
         return launchIntent(Intent(action))
     }
 
+    fun getInstalledAppNames(limit: Int = 25): List<String> {
+        val pm = context.packageManager
+        val mainIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        return runCatching {
+            pm.queryIntentActivities(mainIntent, PackageManager.MATCH_ALL)
+                .mapNotNull { it.loadLabel(pm)?.toString()?.trim()?.takeIf(String::isNotBlank) }
+                .distinct()
+                .sorted()
+                .take(limit)
+        }.getOrDefault(emptyList())
+    }
+
+    fun readClipboardText(): String {
+        return runCatching {
+            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            val clip = clipboard?.primaryClip
+            if (clip != null && clip.itemCount > 0) {
+                clip.getItemAt(0).coerceToText(context)?.toString()?.trim().orEmpty()
+            } else {
+                ""
+            }
+        }.getOrDefault("")
+    }
+
+    fun shareText(text: String, title: String = "PulseTap"): Boolean {
+        if (text.isBlank()) return false
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        val chooser = Intent.createChooser(sendIntent, title)
+        return launchIntent(chooser)
+    }
+
     suspend fun executeStep(step: ExecutionStep): ExecutionOutcome {
         return when (step.actionType) {
             ActionType.TOGGLE_FLASHLIGHT -> {
@@ -232,6 +267,33 @@ class DeviceActionExecutor(private val context: Context) {
                 }
                 val ok = launchIntent(intent)
                 if (ok) ExecutionOutcome(true, "Prepared email draft") else ExecutionOutcome(false, "No email app available")
+            }
+
+            ActionType.WHATSAPP_MESSAGE -> {
+                val rawTarget = step.target.filter { it.isDigit() }
+                val message = step.payload.trim()
+                val url = buildString {
+                    append("https://wa.me/")
+                    if (rawTarget.isNotBlank()) append(rawTarget)
+                    if (message.isNotBlank()) append("?text=${Uri.encode(message)}")
+                }
+                val ok = launchIntent(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                if (ok) ExecutionOutcome(true, "Opened WhatsApp draft")
+                else ExecutionOutcome(false, "Unable to open WhatsApp")
+            }
+
+            ActionType.SHARE_TEXT -> {
+                val text = step.payload.ifBlank { step.target }.trim()
+                val ok = shareText(text, step.title.ifBlank { "Share via PulseTap" })
+                if (ok) ExecutionOutcome(true, "Opened Share Sheet")
+                else ExecutionOutcome(false, "No app available to share")
+            }
+
+            ActionType.OPEN_CAMERA -> {
+                val ok = launchIntent(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)) ||
+                    launchIntent(Intent(MediaStore.ACTION_IMAGE_CAPTURE))
+                if (ok) ExecutionOutcome(true, "Opened Camera")
+                else ExecutionOutcome(false, "No camera app available")
             }
 
             ActionType.CREATE_CALENDAR_EVENT -> {

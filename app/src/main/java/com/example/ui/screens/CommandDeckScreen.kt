@@ -30,15 +30,21 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentPasteSearch
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.HealthAndSafety
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Route
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -82,12 +88,6 @@ import com.example.domain.PulseSettings
 import com.example.ui.components.ArabicOnScreenKeyboard
 import com.example.ui.components.TacticalActionCard
 import com.example.ui.theme.LocalPulseAccent
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.material.icons.rounded.PhoneAndroid
-import com.example.domain.DeviceTelemetry
-import com.example.domain.PhoneAppScreen
-import com.example.domain.PhoneMirrorState
-import com.example.ui.components.PhoneAgentMirror
 import com.example.ui.theme.StatusError
 import com.example.ui.theme.TacticalBorder
 import com.example.ui.theme.TacticalSurface
@@ -107,12 +107,11 @@ fun CommandDeckScreen(
     promptInput: String,
     attachedBitmap: Bitmap?,
     isListening: Boolean,
-    phoneMirror: PhoneMirrorState,
-    telemetry: DeviceTelemetry,
     onSelectMode: (AgentMode) -> Unit,
     onPromptChange: (String) -> Unit,
     onSubmitCommand: (String?) -> Unit,
     onAttachImageUri: (android.net.Uri) -> Unit,
+    onAttachBitmap: (Bitmap) -> Unit,
     onClearImage: () -> Unit,
     onStartVoice: () -> Unit,
     onStopVoice: () -> Unit,
@@ -121,9 +120,11 @@ fun CommandDeckScreen(
     onDismissError: () -> Unit,
     onVoicePermissionDenied: () -> Unit,
     onOpenSystemKeyboardSettings: () -> Unit,
-    onTogglePhoneMirror: () -> Unit,
-    onToggleExternalLaunch: (Boolean) -> Unit,
-    onSelectPhoneApp: (PhoneAppScreen) -> Unit,
+    onAnalyzeClipboard: () -> Unit,
+    onCopyReply: (String) -> Unit,
+    onShareReply: (String) -> Unit,
+    onSpeakReply: (String) -> Unit,
+    onSaveAsRoutine: (AgentEntry) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -137,6 +138,12 @@ fun CommandDeckScreen(
         uri?.let(onAttachImageUri)
     }
 
+    val cameraPreviewLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicturePreview()
+    ) { bmp ->
+        bmp?.let(onAttachBitmap)
+    }
+
     val micPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -144,12 +151,12 @@ fun CommandDeckScreen(
     }
 
     Column(modifier = modifier.fillMaxSize()) {
-        // Segmented Mode Switcher + Phone Simulator Toggle
+        // Segmented Mode Switcher
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             ModePill(
                 label = strings.modeInstant,
@@ -175,123 +182,108 @@ fun CommandDeckScreen(
                 testTag = "mode_vision_button",
                 modifier = Modifier.weight(1f)
             )
-            ModePill(
-                label = if (settings.language == AppLanguage.AR) "الهاتف" else "Phone",
-                icon = Icons.Rounded.PhoneAndroid,
-                selected = phoneMirror.isVisible,
-                onClick = onTogglePhoneMirror,
-                testTag = "toggle_phone_mirror_button",
-                modifier = Modifier.weight(0.9f)
-            )
         }
 
-        BoxWithConstraints(
+        AgentPhaseBanner(
+            agentPhase = agentPhase,
+            language = settings.language,
+            onDismissError = onDismissError
+        )
+
+        LazyColumn(
             modifier = Modifier
                 .weight(1f)
-                .fillMaxWidth()
+                .fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            val isSideBySide = maxWidth >= 680.dp && phoneMirror.isVisible
-
-            if (isSideBySide) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    PhoneAgentMirror(
-                        phoneState = phoneMirror,
-                        telemetry = telemetry,
-                        language = settings.language,
-                        onSelectApp = onSelectPhoneApp,
-                        onToggleExternalLaunch = onToggleExternalLaunch,
-                        onQuickAppCommand = { cmd -> onSubmitCommand(cmd) },
-                        modifier = Modifier
-                            .weight(0.44f)
-                            .padding(vertical = 6.dp)
+            if (entries.isEmpty()) {
+                item {
+                    HeroCommandCard(
+                        settings = settings,
+                        strings = strings,
+                        onPickStarter = { starter -> onSubmitCommand(starter) }
                     )
-
-                    Column(modifier = Modifier.weight(0.56f)) {
-                        AgentPhaseBanner(
-                            agentPhase = agentPhase,
-                            language = settings.language,
-                            onDismissError = onDismissError
-                        )
-                        LazyColumn(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth(),
-                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            if (entries.isEmpty()) {
-                                item {
-                                    HeroCommandCard(
-                                        settings = settings,
-                                        strings = strings,
-                                        onPickStarter = { starter -> onSubmitCommand(starter) }
-                                    )
-                                }
-                            } else {
-                                items(entries, key = { it.id }) { entry ->
-                                    TacticalActionCard(
-                                        entry = entry,
-                                        strings = strings,
-                                        onRunAllSteps = { onRunAllSteps(entry.id) },
-                                        onRunSingleStep = { stepId -> onRunSingleStep(entry.id, stepId) }
-                                    )
-                                }
-                            }
-                        }
-                    }
                 }
             } else {
-                Column(modifier = Modifier.fillMaxSize()) {
-                    AnimatedVisibility(visible = phoneMirror.isVisible) {
-                        PhoneAgentMirror(
-                            phoneState = phoneMirror,
-                            telemetry = telemetry,
-                            language = settings.language,
-                            onSelectApp = onSelectPhoneApp,
-                            onToggleExternalLaunch = onToggleExternalLaunch,
-                            onQuickAppCommand = { cmd -> onSubmitCommand(cmd) },
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+                items(entries, key = { it.id }) { entry ->
+                    TacticalActionCard(
+                        entry = entry,
+                        strings = strings,
+                        language = settings.language,
+                        onRunAllSteps = { onRunAllSteps(entry.id) },
+                        onRunSingleStep = { stepId -> onRunSingleStep(entry.id, stepId) },
+                        onCopyReply = onCopyReply,
+                        onShareReply = onShareReply,
+                        onSpeakReply = onSpeakReply,
+                        onSaveAsRoutine = onSaveAsRoutine
+                    )
+                }
+            }
+        }
+
+        // Smart Quick Skills Strip
+        if (!showArabicKeyboard) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 14.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                SmartSkillChip(
+                    icon = Icons.Rounded.ContentPasteSearch,
+                    label = if (settings.language == AppLanguage.AR) "تحليل الحافظة" else "Clipboard AI",
+                    testTag = "skill_clipboard_button",
+                    onClick = onAnalyzeClipboard
+                )
+                SmartSkillChip(
+                    icon = Icons.Rounded.HealthAndSafety,
+                    label = if (settings.language == AppLanguage.AR) "فحص الجهاز" else "Device Check",
+                    testTag = "skill_device_check_button",
+                    onClick = {
+                        onSubmitCommand(
+                            if (settings.language == AppLanguage.AR) {
+                                "افحص حالة البطارية والشبكة والصوت والتطبيقات على جهازي وأعطني ملخصاً مفيداً"
+                            } else {
+                                "Check my device battery, network, volume, and bridge status with quick recommendations"
+                            }
                         )
                     }
-
-                    AgentPhaseBanner(
-                        agentPhase = agentPhase,
-                        language = settings.language,
-                        onDismissError = onDismissError
-                    )
-
-                    LazyColumn(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth(),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        if (entries.isEmpty()) {
-                            item {
-                                HeroCommandCard(
-                                    settings = settings,
-                                    strings = strings,
-                                    onPickStarter = { starter -> onSubmitCommand(starter) }
-                                )
-                            }
-                        } else {
-                            items(entries, key = { it.id }) { entry ->
-                                TacticalActionCard(
-                                    entry = entry,
-                                    strings = strings,
-                                    onRunAllSteps = { onRunAllSteps(entry.id) },
-                                    onRunSingleStep = { stepId -> onRunSingleStep(entry.id, stepId) }
-                                )
-                            }
-                        }
+                )
+                SmartSkillChip(
+                    icon = Icons.Rounded.Translate,
+                    label = if (settings.language == AppLanguage.AR) "ترجمة سريعة" else "Translate",
+                    testTag = "skill_translate_button",
+                    onClick = {
+                        onPromptChange(
+                            if (settings.language == AppLanguage.AR) "ترجم النص التالي باحترافية: "
+                            else "Translate this accurately: "
+                        )
                     }
-                }
+                )
+                SmartSkillChip(
+                    icon = Icons.AutoMirrored.Rounded.Chat,
+                    label = if (settings.language == AppLanguage.AR) "رسالة واتساب" else "WhatsApp",
+                    testTag = "skill_whatsapp_button",
+                    onClick = {
+                        onPromptChange(
+                            if (settings.language == AppLanguage.AR) "جهز رسالة واتساب تقول: "
+                            else "Send a WhatsApp message saying: "
+                        )
+                    }
+                )
+                SmartSkillChip(
+                    icon = Icons.Rounded.Share,
+                    label = if (settings.language == AppLanguage.AR) "صياغة ومشاركة" else "Draft & Share",
+                    testTag = "skill_share_button",
+                    onClick = {
+                        onPromptChange(
+                            if (settings.language == AppLanguage.AR) "اكتب منشوراً احترافياً وافتح المشاركة حول: "
+                            else "Write and share a post about: "
+                        )
+                    }
+                )
             }
         }
 
@@ -413,6 +405,19 @@ fun CommandDeckScreen(
                             imageVector = Icons.Rounded.AddPhotoAlternate,
                             contentDescription = strings.attachImage,
                             tint = TextSecondary
+                        )
+                    }
+
+                    IconButton(
+                        onClick = { cameraPreviewLauncher.launch(null) },
+                        modifier = Modifier
+                            .testTag("camera_vision_button")
+                            .minimumInteractiveComponentSize()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PhotoCamera,
+                            contentDescription = if (settings.language == AppLanguage.AR) "تصوير للتحليل البصري" else "Camera Vision",
+                            tint = accent.primary
                         )
                     }
 
@@ -565,6 +570,45 @@ private fun ModePill(
                 color = if (selected) TextPrimary else TextSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun SmartSkillChip(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    val accent = LocalPulseAccent.current
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = TacticalSurfaceElevated,
+        border = BorderStroke(1.dp, TacticalBorder),
+        modifier = Modifier
+            .testTag(testTag)
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = accent.primary,
+                modifier = Modifier.size(15.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = TextPrimary,
+                maxLines = 1
             )
         }
     }
