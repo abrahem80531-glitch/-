@@ -1,0 +1,6 @@
+{
+  "name": "PulseTap",
+  "description": "AI phone automation agent and natural language assistant with planning mode, voice commands, cross-app routines, and customizable floating controls.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
